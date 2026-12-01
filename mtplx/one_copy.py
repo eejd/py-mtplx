@@ -34,6 +34,25 @@ from typing import Any
 _DISABLE_VALUES = {"0", "false", "no", "off"}
 
 
+def _array_leaves(states: Any) -> list[Any]:
+    """Every ``mx.array`` in a snapshot's states, however deeply nested.
+
+    A stock ``ArraysCache`` state is ``(cache, left_padding, lengths)`` with its
+    recurrent leaves in a list, so a single level of flattening misses them.
+    """
+    import mlx.core as mx
+
+    found: list[Any] = []
+    stack = [states]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, mx.array):
+            found.append(item)
+        elif isinstance(item, (list, tuple)):
+            stack.extend(reversed(item))
+    return found
+
+
 def one_copy_enabled() -> bool:
     """The one-copy conversation store (MTPLX_ONE_COPY, on unless set off)."""
 
@@ -383,13 +402,7 @@ def prompt_lease_fields(
             (record for record in (boundaries or ()) if int(record[0]) == prompt_len), None
         )
     snapshot = at_end[1] if at_end is not None else snapshot_untrimmable_cache(cache)
-    leaves = [
-        leaf
-        for state in snapshot.states
-        if state is not None
-        for leaf in (state if isinstance(state, (list, tuple)) else [state])
-        if isinstance(leaf, mx.array)
-    ]
+    leaves = _array_leaves(snapshot.states)
     if leaves:
         mx.eval(*leaves)
     if runtime is not None:
@@ -518,13 +531,7 @@ class LeaseReturn:
             _cache_kv_offset(mtp_history_cache) if mtp_history_cache is not None else None
         )
         snapshot = snapshot_untrimmable_cache(cache)
-        leaves = [
-            leaf
-            for state in snapshot.states
-            if state is not None
-            for leaf in (state if isinstance(state, (list, tuple)) else [state])
-            if isinstance(leaf, mx.array)
-        ]
+        leaves = _array_leaves(snapshot.states)
         if leaves:
             mx.eval(*leaves)
         self.anchor = (len(self.token_ids), snapshot, hidden)

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.27)
 # The native executor of MTPLX: the Python module mtplx._engine.
 #
 # It shares MLX's array type with mlx.core, so it must be built with the same
-# nanobind MLX was built with (2.15.0 for mlx 0.32.2) and in MLX's type domain.
+# nanobind MLX was built with (3.1.0 for mlx 0.32.5) and in MLX's type domain.
 # Configure with -DPython_EXECUTABLE=<the interpreter that will load it>; a
 # nanobind that is not installed in that interpreter can be given with
 # -Dnanobind_ROOT=<.../nanobind/cmake>.

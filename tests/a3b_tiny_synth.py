@@ -117,5 +117,13 @@ def assert_bit_equal(left, right) -> None:
     left, right = list(left), list(right)
     assert len(left) == len(right)
     for a, b in zip(left, right):
-        assert tuple(a.shape) == tuple(b.shape) and a.dtype == b.dtype
-        assert np.array_equal(as_numpy(a), as_numpy(b))
+        if isinstance(a, (list, tuple)):
+            # A cache state with a nested leaf list (ArraysCache: (cache, left_padding, lengths)).
+            assert isinstance(b, (list, tuple))
+            assert_bit_equal(a, b)
+        elif a is None or isinstance(a, (int, float)):
+            # The scalar fields of the installed unified state (offset, keep, max_size, _idx).
+            assert a == b
+        else:
+            assert tuple(a.shape) == tuple(b.shape) and a.dtype == b.dtype
+            assert np.array_equal(as_numpy(a), as_numpy(b))

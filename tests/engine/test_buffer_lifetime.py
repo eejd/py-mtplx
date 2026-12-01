@@ -151,6 +151,56 @@ def test_a_cloned_state_and_its_clone_are_freed_with_their_arrays():
     )
 
 
+def test_repeated_replays_hand_every_fresh_output_to_its_array_once():
+    """A replay's fresh output buffer goes to the first array over it; later
+    outputs over the same buffer (a view at an offset) alias it, and no buffer
+    is freed twice or stays allocated once its arrays are gone."""
+
+    engine = runtime.engine()
+    engine.info()
+    found: dict = {}
+
+    def fn(a, b):
+        y = mx.tanh(a * b + 0.5)
+        return [y, y[1:3], mx.exp(-mx.abs(y)).sum(axis=0)]
+
+    def body():
+        program, trace, ir = record(
+            engine, fn, lambda s: [_rand(s, (6, 32)), _rand(s + 50, (6, 32))], name="fresh_outputs"
+        )
+        del trace, ir
+        weak: list[_Weak] = []
+        for round_ in range(40):
+            inputs = [_rand(100 + round_, (6, 32)), _rand(200 + round_, (6, 32))]
+            mx.eval(*inputs)
+            want = fn(*inputs)
+            mx.eval(*want)
+            outputs, reason = engine.try_run(program, inputs, extra_refs=0)
+            assert reason == "", reason
+            assert [bits(o) for o in outputs] == [bits(w) for w in want], round_
+            if round_ % 8 == 0:
+                weak.extend(_buffer_of(engine, o) for o in outputs)
+            del outputs, want, inputs
+        # The program still runs after every one of those buffers went back.
+        inputs = [_rand(900, (6, 32)), _rand(901, (6, 32))]
+        mx.eval(*inputs)
+        # The reference first: a run may use an input's buffer as working memory.
+        want = fn(*inputs)
+        mx.eval(*want)
+        outputs, reason = engine.try_run(program, inputs, extra_refs=0)
+        assert reason == "", reason
+        assert [bits(o) for o in outputs] == [bits(w) for w in want]
+        del outputs, want, inputs, program
+        found["survivors"] = _survivors(weak)
+        found["checked"] = len(weak)
+
+    _on_a_thread(body)
+    assert found["checked"] > 0
+    assert found["survivors"] == 0, (
+        f"{found['survivors']} of {found['checked']} fresh output buffers outlived their arrays"
+    )
+
+
 def _engine_calls() -> dict:
     """One of each engine call a serving thread makes, on that thread.
 

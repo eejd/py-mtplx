@@ -582,7 +582,10 @@ def test_the_window_launch_moves_the_librarys_values(chunks):
             assert x.shape == y.shape and bool(mx.array_equal(x.view(mx.uint16), y.view(mx.uint16)).item())
         assert (ours.offset, ours._idx) == (lib.offset, lib._idx)
         for x, y in zip(ours.state, lib.state):
-            assert bool(mx.array_equal(x.view(mx.uint16), y.view(mx.uint16)).item())
+            if isinstance(x, mx.array):
+                assert bool(mx.array_equal(x.view(mx.uint16), y.view(mx.uint16)).item())
+            else:  # offset, keep, max_size, _idx of the unified state
+                assert x == y
 
 
 def test_the_bank_sized_for_the_prompt_ends_with_the_librarys_state(monkeypatch):

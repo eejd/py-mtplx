@@ -9,10 +9,12 @@ a commit after a rejection), so the same rule closes a buffer after nearly
 every launch: plain decode on Flash-Next made 389 command buffers a token for
 828 launches (11 Nov 2026), each one a submission the GPU waits on.
 
-MLX at the pinned version reads the limit once per process.  The native
-module can set it while the process runs (``native/engine/limits.mm`` finds
-the two numbers inside MLX's device object and proves the place before it
-writes).  With that, a runtime that asks for it gets:
+MLX reads both limits through its runtime configuration (``mx.config``:
+``MLX_MAX_OPS_PER_BUFFER`` and ``MLX_MAX_MB_PER_BUFFER``, the device's own
+numbers only when nothing was configured), every time its encoder checks them.
+The native module sets them while the process runs
+(``native/engine/limits.mm``, through the configuration API).  With that, a
+runtime that asks for it gets:
 
 * from the start of an ``attention_phase("prefill")`` block until the next
   decode block begins: MLX's own limit, exactly as before, so prefill memory
@@ -27,8 +29,8 @@ writes).  With that, a runtime that asks for it gets:
   it is what lets the GPU start on the first part of a step while the host
   encodes the rest.
 
-Nothing changes when the native module is missing, when the place could not be
-proven, when the operator set MLX's limit himself (``MLX_MAX_MB_PER_BUFFER`` or
+Nothing changes when the native module is missing, when the operator set MLX's
+limit himself (``MLX_MAX_MB_PER_BUFFER`` or
 ``MTPLX_MLX_COMMAND_BUFFER_MB``), or when ``MTPLX_DECODE_BUFFER_RULE=mlx`` asks
 for MLX's rule everywhere (the rollback).  Class A: which command buffer a
 launch travels in changes no value.

@@ -13,7 +13,7 @@
 #                which must leave the source tree alone)
 #
 # MTPLX_NANOBIND_CMAKE_DIR  nanobind's cmake directory, when the interpreter
-#                           does not have nanobind 2.15.0 installed
+#                           does not have the nanobind MLX was built with (3.1.0 for mlx 0.32.5)
 # MTPLX_ENGINE_HOLD_FILE    while this file exists nothing is built or tested
 # MACOSX_DEPLOYMENT_TARGET  the oldest macOS the module loads on (default 14.0)
 set -u

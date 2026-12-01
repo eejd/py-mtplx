@@ -888,6 +888,8 @@ def to_foldin_cache(cache: list[Any], batch_size: int) -> list[Any]:
     from mtplx.cache_state import OwnedRecurrentStateCache, _is_trimmable
     from mtplx.ragged_kv_cache import RaggedBatchKVCache
 
+    from mtplx.cache_state import _recurrent_leaves
+
     for idx, entry in enumerate(cache):
         if entry is None:
             continue
@@ -902,11 +904,10 @@ def to_foldin_cache(cache: list[Any], batch_size: int) -> list[Any]:
             continue
         # Convert an ARRAY-state recurrent cache to the owned class (so
         # restore_masked exists).  Leave list/None state (test fakes) alone.
-        state = getattr(entry, "state", None)
+        leaves = _recurrent_leaves(entry)
         if (
-            isinstance(state, list)
-            and state
-            and all(_is_array_leaf(leaf) for leaf in state)
+            leaves
+            and all(_is_array_leaf(leaf) for leaf in leaves)
         ):
             cache[idx] = OwnedRecurrentStateCache.from_cache(entry)
     return cache

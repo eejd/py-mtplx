@@ -4066,6 +4066,20 @@ class TensorOffsetQuantizedPagedKVCache(TensorOffsetVllmMetalPagedKVCache):
         return stats
 
 
+def _recurrent_leaves(entry: Any) -> list[Any] | None:
+    """The recurrent leaves of a stock ``ArraysCache``.
+
+    mlx-lm's ``ArraysCache.state`` is ``(cache, left_padding, lengths)``; the
+    leaves are its ``cache`` list. An entry without one (an older list-state
+    recurrent cache, a test fake) is taken by its list-valued ``state``.
+    """
+    leaves = getattr(entry, "cache", None)
+    if isinstance(leaves, list):
+        return leaves
+    state = getattr(entry, "state", None)
+    return state if isinstance(state, list) else None
+
+
 class OwnedRecurrentStateCache:
     """Fixed-shape recurrent cache with persistent owned state buffers.
 
@@ -4108,10 +4122,13 @@ class OwnedRecurrentStateCache:
         *,
         mode: str = "persistent_eval",
     ) -> "OwnedRecurrentStateCache":
+        leaves = _recurrent_leaves(entry)
+        if leaves is None:
+            leaves = [None, None]
         return cls(
-            size=len(getattr(entry, "cache", getattr(entry, "state", [None, None]))),
+            size=len(leaves),
             mode=mode,
-            initial=list(getattr(entry, "state", [None, None])),
+            initial=list(leaves),
             left_padding=getattr(entry, "left_padding", None),
             lengths=getattr(entry, "lengths", None),
         )
@@ -4394,8 +4411,8 @@ def install_owned_recurrent_state_cache(
             entry.mode = normalized
             stats["entries"] = int(stats["entries"]) + 1
             continue
-        state = getattr(entry, "state", None)
-        if not isinstance(state, list) or len(state) != 2:
+        leaves = _recurrent_leaves(entry)
+        if leaves is None or len(leaves) != 2:
             stats["skipped"] = int(stats["skipped"]) + 1
             continue
         if hasattr(entry, "keys") or hasattr(entry, "values"):
@@ -5008,6 +5025,66 @@ def snapshot_untrimmable_cache_lazy(cache: list[Any]) -> CacheSnapshot:
     return CacheSnapshot(states=tuple(states), meta_states=tuple(meta_states))
 
 
+class IncompatibleCacheState(ValueError):
+    """A snapshot's state does not have the shape the installed cache classes use."""
+
+
+def _stock_state_fields(entry: Any) -> int | None:
+    """The number of fields the installed mlx-lm state of a stock cache entry has.
+
+    ``RotatingKVCache`` is ``(keys, values, offset, keep, max_size, _idx)``,
+    ``KVCache`` ``(keys, values, offset)`` and ``ArraysCache``
+    ``(cache, left_padding, lengths)``. A class that defines its own split
+    ``meta_state`` (the MTPLX-owned caches) is not a stock layout: ``None``.
+    """
+    try:
+        from mlx_lm.models.cache import ArraysCache, KVCache, RotatingKVCache
+    except ImportError:  # no mlx-lm: nothing here is a stock entry
+        return None
+    if isinstance(entry, ArraysCache):
+        # Includes the vendored leak-fix subclass: it keeps the stock state layout
+        # and only adds its own meta_state for the batch metadata.
+        return 3
+    if hasattr(type(entry), "meta_state"):
+        return None
+    if isinstance(entry, RotatingKVCache):
+        return 6
+    if isinstance(entry, (KVCache, ArraysCache)):
+        return 3
+    return None
+
+
+def validate_cache_snapshot(cache: list[Any], snapshot: CacheSnapshot) -> None:
+    """Raise :class:`IncompatibleCacheState` before anything is restored.
+
+    A snapshot taken (or stored cold) under the previous mlx-lm state layout
+    must not be fed to the unified setters: its fields would be read as other
+    fields. Only stock KV/rotating/arrays entries are checked; the MTPLX-owned
+    split-state classes keep their own protocol.
+    """
+    try:
+        from mlx_lm.models.cache import ArraysCache
+    except ImportError:
+        return
+    for index, (entry, state) in enumerate(zip(cache, snapshot.states)):
+        if state is None:
+            continue
+        fields = _stock_state_fields(entry)
+        if fields is None:
+            continue
+        if not isinstance(state, (tuple, list)) or len(state) != fields:
+            raise IncompatibleCacheState(
+                f"cache entry {index} ({type(entry).__name__}) expects {fields} state "
+                f"fields, the snapshot has "
+                f"{len(state) if isinstance(state, (tuple, list)) else type(state).__name__}"
+            )
+        if isinstance(entry, ArraysCache) and not isinstance(state[0], list):
+            raise IncompatibleCacheState(
+                f"cache entry {index} ({type(entry).__name__}): the first state field "
+                "is not the leaf list"
+            )
+
+
 def restore_cache(
     cache: list[Any],
     snapshot: CacheSnapshot,
@@ -5015,6 +5092,8 @@ def restore_cache(
     restore_meta_state: bool = True,
     clone_states: bool = True,
 ) -> None:
+    # Refuse an incompatible snapshot before any entry is touched.
+    validate_cache_snapshot(cache, snapshot)
     for entry, state, meta_state in zip(cache, snapshot.states, snapshot.meta_states):
         if state is not None:
             install_view = not clone_states and _is_trimmable(entry)
@@ -5046,6 +5125,18 @@ def _restore_state_preserving_container(entry: Any, state: Any, *, clone: bool =
     current = getattr(entry, "state", None)
     if isinstance(current, list) and isinstance(cloned, list) and len(current) == len(cloned):
         current[:] = cloned
+        return
+    if (
+        isinstance(current, tuple)
+        and isinstance(cloned, tuple)
+        and len(current) == len(cloned) == 3
+        and isinstance(current[0], list)
+        and isinstance(cloned[0], list)
+        and len(current[0]) == len(cloned[0])
+    ):
+        # A stock ArraysCache: (cache, left_padding, lengths). Keep its leaf list object.
+        current[0][:] = cloned[0]
+        entry.state = (current[0], cloned[1], cloned[2])
         return
     entry.state = cloned
 
@@ -5087,6 +5178,18 @@ def restore_untrimmable_cache_masked(
         restore_masked = getattr(entry, "restore_masked", None)
         if callable(restore_masked):
             restore_masked(state, row_mask)
+        elif (
+            isinstance(state, tuple)
+            and len(state) == 3
+            and isinstance(state[0], list)
+            and isinstance(getattr(entry, "cache", None), list)
+        ):
+            # A stock ArraysCache: revert the masked rows of each recurrent leaf; its
+            # left_padding and lengths describe the batch, not a row's history.
+            for leaf_index, snap_leaf in enumerate(state[0][: len(entry.cache)]):
+                entry.cache[leaf_index] = _select_rows_masked(
+                    entry.cache[leaf_index], snap_leaf, row_mask
+                )
         else:
             entry.state = _select_rows_masked(getattr(entry, "state", None), state, row_mask)
 
@@ -5262,10 +5365,10 @@ def detach_recurrent_cache_state(
     for entry in cache:
         if _is_trimmable(entry):
             continue
-        state = getattr(entry, "state", None)
-        if not isinstance(state, (list, tuple)) or len(state) < 2:
+        leaves = _recurrent_leaves(entry)
+        if leaves is None or len(leaves) < 2:
             continue
-        mutable = list(state)
+        mutable = list(leaves)
         changed = False
         for index, component in ((0, "conv"), (1, "gdn")):
             if component not in requested:
@@ -5283,10 +5386,8 @@ def detach_recurrent_cache_state(
         stats["entries"] += 1
         if hasattr(entry, "replace_state"):
             entry.replace_state(mutable)
-        elif isinstance(state, list):
-            state[:] = mutable
         else:
-            entry.state = tuple(mutable)
+            leaves[:] = mutable
     return stats
 
 

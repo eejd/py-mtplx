@@ -75,8 +75,6 @@ def settle_bank_steps(caches):
 
 
 class WindowCache(RotatingKVCache):
-    # The same number of rows can describe different absolute positions and ring orders.
-    requires_restore_meta = True
     # The session bank keeps a conversation of these caches once (``mtplx/one_copy.py``): a
     # lease on the live cache with its window rings and convolution tails as the anchor, never
     # views of the live buffers. Decode writes the global banks in place, and a view held by a
@@ -94,19 +92,14 @@ class WindowCache(RotatingKVCache):
 
     @RotatingKVCache.state.getter
     def state(self):
-        if self.keys is not None and self.keys.shape[2] > self.max_size:
+        # The installed unified contract (keys, values, offset, keep, max_size, _idx): the
+        # absolute offset, keep and max_size and the ring's write cursor travel with the rows,
+        # since the same number of rows can describe different absolute positions and ring
+        # orders. The setter is the inherited one.
+        keys, values = self.keys, self.values
+        if keys is not None and keys.shape[2] > self.max_size:
             # Multi-token attention used these extra rows for its earliest queries. Only
             # the last window can be read by the first query after this checkpoint.
-            return self.keys[:, :, -self.max_size :], self.values[
-                :, :, -self.max_size :
-            ]
-        return super().state
-
-    @RotatingKVCache.meta_state.getter
-    def meta_state(self):
-        return tuple(
-            map(
-                str,
-                (self.keep, self.max_size, self.offset, min(self._idx, self.max_size)),
-            )
-        )
+            keys = keys[:, :, -self.max_size :]
+            values = values[:, :, -self.max_size :]
+        return keys, values, self.offset, self.keep, self.max_size, min(self._idx, self.max_size)

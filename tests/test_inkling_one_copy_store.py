@@ -99,6 +99,8 @@ def _address(value: mx.array) -> int:
 
 
 def _bits(value: mx.array) -> np.ndarray:
+    if not isinstance(value, mx.array):  # a scalar field of the unified cache state
+        return np.asarray(value)
     mx.eval(value)
     return np.asarray(value.view(mx.uint16) if value.dtype == mx.bfloat16 else value).copy()
 

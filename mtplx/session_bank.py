@@ -25,6 +25,7 @@ import numpy as np
 
 from .cache_state import (
     CacheSnapshot,
+    IncompatibleCacheState,
     _clone_tree,
     _is_trimmable,
     restore_cache,
@@ -3025,12 +3026,16 @@ class SessionBank:
                 return cold_fallback()
         else:
             cache = cache_factory() if cache_factory is not None else runtime.make_cache()
-            restore_cache(
-                cache,
-                entry.cache_snapshot,
-                restore_meta_state=cache_factory is None,
-                clone_states=not entry.lazy_kv,
-            )
+            try:
+                restore_cache(
+                    cache,
+                    entry.cache_snapshot,
+                    restore_meta_state=cache_factory is None,
+                    clone_states=not entry.lazy_kv,
+                )
+            except IncompatibleCacheState:
+                self.last_miss_reason = CacheMissReason.SNAPSHOT_DESYNC.value
+                return cold_fallback()
         mtp_history_cache = None
         if take_lease and entry.mtp_history_cache_ref is not None:
             mtp_history_cache = entry.mtp_history_cache_ref
@@ -3058,7 +3063,11 @@ class SessionBank:
                 if mtp_cache_factory is not None
                 else runtime.make_mtp_cache()
             )
-            restore_cache(mtp_history_cache, entry.mtp_history_snapshot)
+            try:
+                restore_cache(mtp_history_cache, entry.mtp_history_snapshot)
+            except IncompatibleCacheState:
+                self.last_miss_reason = CacheMissReason.SNAPSHOT_DESYNC.value
+                return cold_fallback()
         elif entry.live_ref_only and entry.mtp_snapshot_epoch is not None:
             self.last_miss_reason = CacheMissReason.NO_SNAPSHOT_COVERAGE.value
             return cold_fallback()
@@ -4170,12 +4179,18 @@ class SessionBank:
         # beside which a banked entry's loader was never merged. Other caches
         # keep the banked entry and a copy, as before.
         one_copy = _one_copy_cache(cache)
-        restore_cache(
-            cache,
-            entry.cache_snapshot,
-            restore_meta_state=cache_factory is None,
-            clone_states=not one_copy,
-        )
+        try:
+            restore_cache(
+                cache,
+                entry.cache_snapshot,
+                restore_meta_state=cache_factory is None,
+                clone_states=not one_copy,
+            )
+        except IncompatibleCacheState:
+            # Stored under another cache state layout: refused before the
+            # request's cache was touched, so the request prefills.
+            self.last_miss_reason = CacheMissReason.SNAPSHOT_DESYNC.value
+            return None
         # Read back from disk, the entry's floor is its restored caches'.
         entry.restore_floor_tokens = _cache_restore_floor(cache)
         entry.window_nbytes = _cache_window_nbytes(cache)
@@ -4186,9 +4201,15 @@ class SessionBank:
                 if mtp_cache_factory is not None
                 else runtime.make_mtp_cache()
             )
-            restore_cache(
-                mtp_history_cache, entry.mtp_history_snapshot, clone_states=not one_copy
-            )
+            try:
+                restore_cache(
+                    mtp_history_cache,
+                    entry.mtp_history_snapshot,
+                    clone_states=not one_copy,
+                )
+            except IncompatibleCacheState:
+                self.last_miss_reason = CacheMissReason.SNAPSHOT_DESYNC.value
+                return None
         self._record_entry_hit(entry, source="ssd")
         entry.last_access_s = time.time()
         if one_copy:

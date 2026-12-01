@@ -1638,6 +1638,32 @@ def test_a_tail_shared_with_another_array_is_never_marked():
     assert bits(parent) == before
 
 
+def test_command_buffer_limits_go_through_mx_config_and_come_back():
+    """The limits are MLX's configuration values (MLX_MAX_OPS_PER_BUFFER,
+    MLX_MAX_MB_PER_BUFFER), set and read through ``mx.config``: the call returns
+    the values in force before it, a non-positive request changes nothing, and
+    putting the returned values back restores what MLX had."""
+
+    native = runtime.native_module()
+    ops, mb, settable = native.command_buffer_limits(0, 0)
+    assert settable and ops > 0 and mb > 0
+    # Nothing configured yet: MLX reads the device's numbers, which are what the call reports.
+    try:
+        assert native.command_buffer_limits(ops + 3, mb + 5)[:2] == (ops, mb)
+        assert mx.config.get("MLX_MAX_OPS_PER_BUFFER", -1) == ops + 3
+        assert mx.config.get("MLX_MAX_MB_PER_BUFFER", -1) == mb + 5
+        assert native.command_buffer_limits(0, 0)[:2] == (ops + 3, mb + 5)
+        # Only the size limit: the count limit stays.
+        assert native.command_buffer_limits(0, mb + 9)[:2] == (ops + 3, mb + 5)
+        assert native.command_buffer_limits(0, 0)[:2] == (ops + 3, mb + 9)
+        # What was set is what MLX's encoder reads: work still evaluates.
+        x = mx.arange(1024, dtype=mx.float32)
+        mx.eval(x * 2.0)
+    finally:
+        native.command_buffer_limits(ops, mb)
+    assert native.command_buffer_limits(0, 0)[:2] == (ops, mb)
+
+
 # ------------------------------------------------------------- run as script
 
 

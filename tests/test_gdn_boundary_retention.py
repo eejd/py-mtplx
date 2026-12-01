@@ -251,7 +251,7 @@ def test_a_kept_checkpoint_lets_go_of_the_wider_buffer_it_was_cut_from():
     kept = record_nbytes(sink[0])
     assert kept == buffer_bytes * window // chunk
     assert held < buffer_bytes // 2, f"the checkpoint holds {held} bytes, its rows are {kept}"
-    keys_copy, values_copy = sink[0][1].states[0]
+    keys_copy, values_copy = sink[0][1].states[0][:2]
     assert mx.array_equal(keys_copy, mx.ones((1, heads, window, dim), dtype=mx.bfloat16)).item()
     assert mx.array_equal(values_copy, mx.full((1, heads, window, dim), 2, dtype=mx.bfloat16)).item()
 

@@ -170,7 +170,7 @@ class DraftBlock(nn.Module):
         entry.update_and_fetch(keys, values)
 
     def attend(self, x, entry):
-        key, value = entry.state
+        key, value = entry.state[:2]
         if self.window:
             key = entry._temporal_order(entry.keys)[:, :, -self.window :]
             value = entry._temporal_order(entry.values)[:, :, -self.window :]

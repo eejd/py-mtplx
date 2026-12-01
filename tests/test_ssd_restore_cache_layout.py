@@ -103,8 +103,8 @@ def test_ssd_restore_builds_the_requests_cache_layout(tmp_path) -> None:
     assert runtime.made == made_before  # the default layout is not built at all
     for got, want in zip(restored.cache, written):
         assert got.offset == ROWS
-        gk, gv = got.state
-        wk, wv = want.state
+        gk, gv = got.state[:2]
+        wk, wv = want.state[:2]
         assert mx.array_equal(gk, wk).item() and mx.array_equal(gv, wv).item()
 
 

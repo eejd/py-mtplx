@@ -3254,7 +3254,11 @@ class QSACache:
         nb = min(self.pooled_len, off // self.ratio)
         raw = None if self.raw_keys is None else self.raw_keys[:, :off, :]
         pooled = None if self.pooled is None or nb == 0 else self.pooled[:, :nb, :]
-        return (*self.kv.state, raw, pooled)
+        keys, values = self.kv.state[0], self.kv.state[1]
+        if keys is not None and keys.shape[2] != off:
+            # A stock KVCache hands out its whole buffer; the QSA contract is the valid rows.
+            keys, values = keys[..., :off, :], values[..., :off, :]
+        return (keys, values, raw, pooled)
 
     @state.setter
     def state(self, v):
@@ -3265,7 +3269,12 @@ class QSACache:
                 "drop it and re-prefill"
             )
         keys, values, raw, pooled = v
-        self.kv.state = (keys, values)
+        # The wrapped KV cache's own layout: stock KVCache state is (keys, values, offset),
+        # an owned cache's (keys, values). The valid rows are the keys' length.
+        if len(self.kv.state) == 3:
+            self.kv.state = (keys, values, 0 if keys is None else int(keys.shape[2]))
+        else:
+            self.kv.state = (keys, values)
         self.raw_keys = raw
         self.pooled = pooled
         # The valid pooled blocks are those the restored KV covers. A snapshot
