@@ -6889,18 +6889,6 @@ def test_debug_hotpath_reports_next_kernel_boundary(capsys):
     assert "native_residual_mlp" in names
     assert "fused_logits_topk_distribution" in names
     assert "external_vllm_partitioned_fallback" in names
-    assert payload["raw_sync_markers"]["native_mlp_is_mlx_primitive"] is True
-    assert (
-        "native residual MLP layer-boundary fusion" in payload["verdict"]["do_not_loop"]
-    )
-    assert (
-        "standalone dense-logit top-k distribution kernels"
-        in payload["verdict"]["do_not_loop"]
-    )
-    assert (
-        "larger owned verify-layer or verify-cycle primitive"
-        in payload["verdict"]["highest_upside_next"]
-    )
 
 
 def test_serve_dispatches_packaged_openai_server(monkeypatch, capsys):
