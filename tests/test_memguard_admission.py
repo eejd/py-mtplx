@@ -22,6 +22,7 @@ Plus the per-chunk supply check, the pressure loop's death signature and
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1960,8 +1961,17 @@ class Test525SixtyFourGigSeat:
 
         from mtplx.generation import _dense_decode_max_context
 
+        seat = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": R525_RAM // 4096}
+
+        def seat_sysconf(name):
+            if name in seat:
+                return seat[name]
+            raise ValueError(name)
+
+        monkeypatch.setattr(os, "sysconf", seat_sysconf)
         monkeypatch.setenv("MTPLX_SUSTAINED_DENSE_DECODE_MAX_CONTEXT", "auto")
         monkeypatch.setenv("MTPLX_MEMORY_BUDGET", str(R525_RAM))
+        monkeypatch.setenv("MTPLX_DENSE_DECODE_RAM_PERCENT", "15")
         monkeypatch.delenv("MTPLX_DENSE_KV_BYTES_PER_TOKEN", raising=False)
         monkeypatch.delenv("MTPLX_DENSE_KV_BYTES_PER_TOKEN_DERIVED", raising=False)
         monkeypatch.delenv("MTPLX_CONTEXT_WINDOW_TOKENS", raising=False)

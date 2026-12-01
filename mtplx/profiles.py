@@ -1058,6 +1058,12 @@ def restore_profile_env(
             target.pop(key, None)
         else:
             target[key] = value
+    if environ is None:
+        # Mirror apply_profile_env: the import-frozen gates must follow the
+        # env that was just restored, not keep the profile's values.
+        from .runtime_options import refresh_env_flags
+
+        refresh_env_flags()
 
 
 def profile_env_status(
